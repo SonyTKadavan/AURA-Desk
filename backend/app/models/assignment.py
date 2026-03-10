@@ -27,6 +27,10 @@ class Assignment(Base):
     assignment_method = Column(String(50), nullable=False)  # "skill_match", "load_balance", "round_robin", "manual"
     assignment_reason = Column(Text, nullable=False)
     
+    # Delegation level for authority tracking
+    # Values: SYSTEM, ADMIN_OVERRIDE, TECH_LEAD_OVERRIDE
+    delegation_level = Column(String(50), default="SYSTEM", nullable=False)
+    
     # Skill matching details
     matched_skills = Column(String(500), nullable=True)  # JSON array of matched skills
     skill_match_score = Column(Float, nullable=True)
@@ -45,4 +49,4 @@ class Assignment(Base):
     override_user = relationship("User", foreign_keys=[override_by])
     
     def __repr__(self) -> str:
-        return f"<Assignment(id={self.id}, ticket_id={self.ticket_id}, engineer_id={self.engineer_id})>"
+        return f"<Assignment(id={self.id}, ticket_id={self.ticket_id}, engineer_id={self.engineer_id}, delegation={self.delegation_level})>"

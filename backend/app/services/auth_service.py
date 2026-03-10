@@ -81,6 +81,14 @@ class AuthService:
         
         from app.core.config import settings
         
+        # Get department for engineers
+        department_name = None
+        if user.role in [UserRole.ENGINEER, UserRole.TECH_LEAD]:
+            from app.models.engineer import Engineer
+            engineer = self.db.query(Engineer).filter(Engineer.user_id == user.id).first()
+            if engineer and engineer.department:
+                department_name = engineer.department.name
+        
         return TokenResponse(
             access_token=access_token,
             token_type="bearer",
@@ -90,7 +98,8 @@ class AuthService:
                 "email": user.email,
                 "name": user.name,
                 "role": user.role.value,
-                "is_temp_password": user.is_temp_password
+                "is_temp_password": user.is_temp_password,
+                "department": department_name
             }
         )
     

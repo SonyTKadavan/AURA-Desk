@@ -61,6 +61,8 @@ class Engineer(Base):
     """
     Engineer entity with department and skill associations.
     Used by the rule-based assignment engine.
+    
+    NOTE: Load (active ticket count) is computed dynamically, not stored.
     """
     __tablename__ = "engineers"
     
@@ -69,7 +71,7 @@ class Engineer(Base):
     department_id = Column(Integer, ForeignKey('departments.id'), nullable=False)
     is_available = Column(Boolean, default=True, nullable=False)
     max_tickets = Column(Integer, default=10, nullable=False)
-    current_ticket_count = Column(Integer, default=0, nullable=False)
+    # REMOVED: current_ticket_count - now computed dynamically
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     
@@ -81,3 +83,23 @@ class Engineer(Base):
     
     def __repr__(self) -> str:
         return f"<Engineer(id={self.id}, user_id={self.user_id}, department_id={self.department_id})>"
+
+
+class AssignmentPointer(Base):
+    """
+    Tracks last assigned engineer per department for true round-robin.
+    DB-backed deterministic pointer for fair assignment rotation.
+    """
+    __tablename__ = "assignment_pointers"
+    
+    id = Column(Integer, primary_key=True, index=True)
+    department_id = Column(Integer, ForeignKey('departments.id'), unique=True, nullable=False)
+    last_assigned_engineer_id = Column(Integer, ForeignKey('engineers.id'), nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+    
+    # Relationships
+    department = relationship("Department")
+    last_assigned_engineer = relationship("Engineer")
+    
+    def __repr__(self) -> str:
+        return f"<AssignmentPointer(department_id={self.department_id}, last_engineer_id={self.last_assigned_engineer_id})>"

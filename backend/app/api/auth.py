@@ -42,6 +42,7 @@ class UserResponse(BaseModel):
     role: str
     is_active: bool
     is_temp_password: bool
+    department: str | None = None
     
     class Config:
         from_attributes = True
@@ -92,15 +93,27 @@ def register(request: RegisterRequest, db: Session = Depends(get_db)):
 
 
 @router.get("/me", response_model=UserResponse)
-def get_current_user_info(current_user: User = Depends(get_current_user)):
+def get_current_user_info(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
     """Get current authenticated user's information."""
+    from app.models.user import UserRole
+    department_name = None
+    if current_user.role in [UserRole.ENGINEER, UserRole.TECH_LEAD]:
+        from app.models.engineer import Engineer
+        engineer = db.query(Engineer).filter(Engineer.user_id == current_user.id).first()
+        if engineer and engineer.department:
+            department_name = engineer.department.name
+    
     return UserResponse(
         id=current_user.id,
         email=current_user.email,
         name=current_user.name,
         role=current_user.role.value,
         is_active=current_user.is_active,
-        is_temp_password=current_user.is_temp_password
+        is_temp_password=current_user.is_temp_password,
+        department=department_name
     )
 
 

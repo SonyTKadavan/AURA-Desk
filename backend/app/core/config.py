@@ -1,9 +1,14 @@
 """
 AURA Desk Configuration Module
 Centralized configuration for the application using Pydantic Settings.
+
+SECURITY REQUIREMENTS:
+- AURA_JWT_SECRET environment variable MUST be set (min 32 chars)
+- No hardcoded secrets in production
 """
 
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import field_validator, Field
 from functools import lru_cache
 from typing import Optional
 import os
@@ -11,6 +16,12 @@ import os
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
+    
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        case_sensitive=True,
+        extra="ignore"
+    )
     
     # Application
     APP_NAME: str = "AURA Desk"
@@ -21,9 +32,16 @@ class Settings(BaseSettings):
     DATABASE_URL: str = "sqlite:///./aura_desk.db"
     
     # JWT Authentication
-    JWT_SECRET_KEY: str = "aura-desk-secret-key-change-in-production"
+    # SECURITY: JWT secret MUST be provided via AURA_JWT_SECRET environment variable
+    # No hardcoded fallback - application will fail to start without it
+    AURA_JWT_SECRET: str = Field(..., min_length=32)
     JWT_ALGORITHM: str = "HS256"
     JWT_ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    
+    @property
+    def JWT_SECRET_KEY(self) -> str:
+        """JWT secret key from environment variable."""
+        return self.AURA_JWT_SECRET
     
     # ML Configuration
     ML_MODEL_PATH: str = "../models/ml_classifier.joblib"
@@ -37,6 +55,7 @@ class Settings(BaseSettings):
     KB_EMBEDDINGS_PATH: str = "../data/knowledge_base/embeddings"
     KB_INDEX_PATH: str = "../data/knowledge_base/embeddings/kb_index.faiss"
     KB_TOP_K_RESULTS: int = 3
+    KB_SIMILARITY_THRESHOLD: float = 0.4  # Minimum similarity score to show KB articles
     
     # Ollama LLM Configuration
     OLLAMA_BASE_URL: str = "http://localhost:11434"
@@ -49,10 +68,6 @@ class Settings(BaseSettings):
     # Logging
     LOG_LEVEL: str = "INFO"
     LOG_FILE: str = "logs/audit.log"
-    
-    class Config:
-        env_file = ".env"
-        case_sensitive = True
 
 
 @lru_cache()

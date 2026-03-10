@@ -44,6 +44,9 @@ data/knowledge_base/embeddings/*.faiss
 .DS_Store
 Thumbs.db
 
+# Uploads (runtime user files)
+backend/uploads/
+
 # Jupyter
 .ipynb_checkpoints/
 

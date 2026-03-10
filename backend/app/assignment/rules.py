@@ -19,7 +19,6 @@ class AssignmentRules:
     def __init__(self, db: Session):
         self.db = db
         self._category_dept_cache: Dict[str, int] = {}
-        self._confidence_threshold: float = 0.38  # Optimized for ≥80% CLEAR auto-assign
     
     def get_department_for_category(self, category: str) -> int:
         """
@@ -44,17 +43,27 @@ class AssignmentRules:
         logger.debug(f"Loaded {len(mappings)} category-department mappings")
     
     def get_confidence_threshold(self) -> float:
-        """Get admin-configured confidence threshold."""
+        """Get admin-configured confidence threshold.
+        
+        Raises RuntimeError if the configuration is missing or invalid.
+        The system must not silently fall back to a hardcoded value.
+        """
         config = self.db.query(SystemConfig).filter(
             SystemConfig.key == "ml_confidence_threshold"
         ).first()
         
-        if config:
-            try:
-                return float(config.value)
-            except ValueError:
-                pass
-        return self._confidence_threshold
+        if not config:
+            raise RuntimeError(
+                "ml_confidence_threshold is not configured. "
+                "Set it via the admin config API before running classification."
+            )
+        
+        try:
+            return float(config.value)
+        except ValueError:
+            raise RuntimeError(
+                f"Invalid ml_confidence_threshold value in configuration: '{config.value}'"
+            )
     
     def get_assignment_strategy(self) -> str:
         """Get admin-configured assignment strategy."""

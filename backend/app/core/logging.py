@@ -5,6 +5,7 @@ Structured logging and audit trail management.
 
 import logging
 import sys
+import json
 from pathlib import Path
 from datetime import datetime
 
@@ -60,16 +61,17 @@ def log_audit(
     actor_id: int = None
 ) -> None:
     """
-    Log an audit event.
+    Log an audit event to both the file logger and the audit_logs DB table.
     
     Args:
         action: The action performed
         actor_type: Type of actor (USER, SYSTEM, ML, ASSIGNMENT_ENGINE)
         resource_type: Type of resource affected
         resource_id: ID of the affected resource
-        details: Additional details
+        details: Additional details (plain string or JSON)
         actor_id: ID of the user performing the action
     """
+    # 1. Always log to file
     audit_msg = f"AUDIT | {action} | {actor_type} | {resource_type}"
     if resource_id:
         audit_msg += f" | ID: {resource_id}"
@@ -79,3 +81,38 @@ def log_audit(
         audit_msg += f" | Actor: {actor_id}"
     
     logger.info(audit_msg)
+
+    # 2. Persist to database (best-effort — never let DB errors break the caller)
+    try:
+        from app.db.session import SessionLocal
+        from app.models.audit import AuditLog
+
+        db = SessionLocal()
+        try:
+            # If details is a plain string, wrap it as JSON for consistency
+            details_json = None
+            if details:
+                try:
+                    json.loads(details)  # already JSON?
+                    details_json = details
+                except (json.JSONDecodeError, TypeError):
+                    details_json = json.dumps({"info": details})
+
+            entry = AuditLog(
+                action=action,
+                actor_type=actor_type,
+                resource_type=resource_type,
+                resource_id=resource_id,
+                details=details_json,
+                actor_id=actor_id,
+            )
+            db.add(entry)
+            db.commit()
+        except Exception as db_err:
+            db.rollback()
+            logger.warning(f"Failed to persist audit log to DB: {db_err}")
+        finally:
+            db.close()
+    except Exception as import_err:
+        # During early startup the DB may not be ready — silently skip
+        logger.debug(f"Audit DB persistence skipped: {import_err}")

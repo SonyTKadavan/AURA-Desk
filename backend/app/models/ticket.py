@@ -72,11 +72,22 @@ class Ticket(Base):
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
     
+    # SLA Tracking (Phase 1 - Foundation Only)
+    # NOTE: These fields are set when ticket is assigned. No auto-breach detection.
+    # No triggers. No background jobs. Assignment logic unaffected.
+    sla_response_due_at = Column(DateTime, nullable=True)
+    sla_resolution_due_at = Column(DateTime, nullable=True)
+    sla_response_breached = Column(Boolean, default=False, nullable=False)
+    sla_resolution_breached = Column(Boolean, default=False, nullable=False)
+    escalated = Column(Boolean, default=False, nullable=False)
+    escalated_at = Column(DateTime, nullable=True)
+    
     # Relationships
     created_by_user = relationship("User", back_populates="tickets", foreign_keys=[created_by])
     admin_reviewer = relationship("User", foreign_keys=[admin_reviewer_id])
     assigned_engineer = relationship("Engineer", backref="assigned_tickets")
     assignment = relationship("Assignment", back_populates="ticket", uselist=False)
+    comments = relationship("Comment", back_populates="ticket", order_by="Comment.created_at")
     
     def __repr__(self) -> str:
         return f"<Ticket(id={self.id}, ticket_id='{self.ticket_id}', status={self.status})>"

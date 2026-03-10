@@ -31,6 +31,7 @@ class ClassificationResult:
     final_confidence: float
     passes_threshold: bool
     threshold: float
+    is_uncertain: bool = False  # True if high entropy (model is guessing)
     
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -40,7 +41,8 @@ class ClassificationResult:
             "priority_confidence": round(self.priority_confidence, 4),
             "final_confidence": round(self.final_confidence, 4),
             "passes_threshold": self.passes_threshold,
-            "threshold": self.threshold
+            "threshold": self.threshold,
+            "is_uncertain": self.is_uncertain
         }
 
 
@@ -261,8 +263,30 @@ class TicketClassifier:
         priority = self.priorities[pri_idx]
         priority_confidence = float(pri_probs[pri_idx])
         
+        # Calculate entropy to detect uncertainty (model is guessing)
+        # High entropy means probabilities are spread across many classes
+        entropy = -np.sum(cat_probs * np.log(cat_probs + 1e-10))
+        max_entropy = np.log(len(self.categories))  # Maximum possible entropy
+        normalized_entropy = entropy / max_entropy
+        
+        # Check if top prediction is clearly dominant
+        # Sort probabilities descending
+        sorted_probs = np.sort(cat_probs)[::-1]
+        top_prob = sorted_probs[0]
+        second_prob = sorted_probs[1]
+        gap = top_prob - second_prob
+        
+        # Model is uncertain if:
+        # 1. Top confidence is below threshold (38%), OR
+        # 2. Top is < 55% AND gap to second is < 25% (not clearly dominant)
+        # A clear classification should have high confidence AND large gap to alternatives
+        is_uncertain = bool((top_prob < threshold) or (top_prob < 0.55 and gap < 0.25))
+        
         # Final confidence is the minimum of both (per PRD FR-3.4)
         final_confidence = min(category_confidence, priority_confidence)
+        
+        # Ticket fails threshold if confidence is low OR model is uncertain
+        passes_threshold = bool((final_confidence >= threshold) and not is_uncertain)
         
         result = ClassificationResult(
             category=category,
@@ -270,8 +294,9 @@ class TicketClassifier:
             category_confidence=category_confidence,
             priority_confidence=priority_confidence,
             final_confidence=final_confidence,
-            passes_threshold=final_confidence >= threshold,
-            threshold=threshold
+            passes_threshold=passes_threshold,
+            threshold=threshold,
+            is_uncertain=is_uncertain
         )
         
         logger.debug(f"Classification result: {result.to_dict()}")

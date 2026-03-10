@@ -8,14 +8,35 @@ FastAPI application entry point.
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from apscheduler.schedulers.background import BackgroundScheduler
 
 from app.core.config import settings
 from app.core.logging import logger
 from app.db.session import init_db
 from app.db.init_db import create_tables, seed_initial_data, SessionLocal
-from app.api import auth, tickets, kb, assignment, users, admin
+from app.api import auth, tickets, kb, assignment, users, admin, techlead, config, comments
 from app.ml.classifier import get_classifier
 from app.kb.retriever import get_retriever
+from app.services.sla_service import SLAService
+
+
+# Global scheduler instance (ensures no duplicates)
+_sla_scheduler: BackgroundScheduler = None
+
+
+def run_sla_evaluation():
+    """
+    Background job to evaluate SLA breaches for all active tickets.
+    Called every 5 minutes by APScheduler.
+    """
+    db = SessionLocal()
+    try:
+        sla_service = SLAService(db)
+        sla_service.evaluate_all_active_tickets()
+    except Exception as e:
+        logger.error(f"SLA evaluation job failed: {e}")
+    finally:
+        db.close()
 
 
 @asynccontextmanager
@@ -60,9 +81,25 @@ async def lifespan(app: FastAPI):
     logger.info("AURA Desk Ready")
     logger.info("=" * 60)
     
+    # Start SLA breach detection scheduler
+    global _sla_scheduler
+    _sla_scheduler = BackgroundScheduler()
+    _sla_scheduler.add_job(
+        run_sla_evaluation,
+        'interval',
+        minutes=5,
+        id='sla_breach_detection',
+        replace_existing=True  # Prevents duplicate jobs
+    )
+    _sla_scheduler.start()
+    logger.info("SLA breach detection scheduler started (5-minute interval)")
+    
     yield
     
     # Shutdown
+    if _sla_scheduler:
+        _sla_scheduler.shutdown(wait=False)
+        logger.info("SLA breach detection scheduler stopped")
     logger.info("AURA Desk Shutting Down")
 
 
@@ -107,6 +144,9 @@ app.include_router(kb.router, prefix="/api/v1")
 app.include_router(assignment.router, prefix="/api/v1")
 app.include_router(users.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
+app.include_router(techlead.router, prefix="/api/v1")
+app.include_router(config.router, prefix="/api/v1")
+app.include_router(comments.router, prefix="/api/v1")
 
 
 @app.get("/")

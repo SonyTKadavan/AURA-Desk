@@ -217,14 +217,16 @@ class KBRetriever:
         scores, indices = self.index.search(query_embedding, min(top_k, len(self.documents)))
         
         results = []
+        threshold = settings.KB_SIMILARITY_THRESHOLD
         for score, idx in zip(scores[0], indices[0]):
-            if idx >= 0 and idx < len(self.documents):
+            if idx >= 0 and idx < len(self.documents) and float(score) >= threshold:
                 results.append(SearchResult(
                     document=self.documents[idx],
                     similarity_score=float(score)
                 ))
         
-        logger.debug(f"KB search for '{query[:50]}...' returned {len(results)} results")
+        raw_top_score = float(scores[0][0]) if len(scores[0]) > 0 else 0.0
+        logger.info(f"KB search: top_score={raw_top_score:.4f}, threshold={threshold}, results={len(results)}")
         return results
     
     def get_document_by_id(self, kb_id: str) -> Optional[KBDocument]:

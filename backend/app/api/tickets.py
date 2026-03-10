@@ -50,6 +50,10 @@ class TicketResponse(BaseModel):
     resolution_summary: Optional[str] = None
     created_at: datetime
     updated_at: datetime
+    sla_response_due_at: Optional[datetime] = None
+    sla_resolution_due_at: Optional[datetime] = None
+    sla_response_breached: bool = False
+    sla_resolution_breached: bool = False
     
     class Config:
         from_attributes = True
@@ -92,7 +96,11 @@ def ticket_to_response(ticket: Ticket) -> TicketResponse:
         assigned_engineer_name=engineer_name,
         resolution_summary=ticket.resolution_summary,
         created_at=ticket.created_at,
-        updated_at=ticket.updated_at
+        updated_at=ticket.updated_at,
+        sla_response_due_at=ticket.sla_response_due_at,
+        sla_resolution_due_at=ticket.sla_resolution_due_at,
+        sla_response_breached=ticket.sla_response_breached,
+        sla_resolution_breached=ticket.sla_resolution_breached,
     )
 
 
@@ -183,7 +191,18 @@ def get_ticket(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Access denied"
         )
-    
+
+    # ENGINEER can only read their own assigned tickets.
+    if current_user.role == UserRole.ENGINEER:
+        engineer = db.query(Engineer).filter(
+            Engineer.user_id == current_user.id
+        ).first()
+        if not engineer or ticket.assigned_engineer_id != engineer.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied"
+            )
+
     return ticket_to_response(ticket)
 
 
@@ -207,11 +226,34 @@ async def get_kb_suggestions(
             detail="Ticket not found"
         )
     
+    # Ownership guard: users can only request KB suggestions for their own tickets
+    if current_user.role == UserRole.USER and ticket.created_by != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+
+    # Engineers can only access KB suggestions for their assigned tickets
+    if current_user.role == UserRole.ENGINEER:
+        engineer = db.query(Engineer).filter(Engineer.user_id == current_user.id).first()
+        if not engineer or ticket.assigned_engineer_id != engineer.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied"
+            )
+    
+    # Terminal status guard: no KB retrieval on closed/resolved tickets
+    if ticket.status in (TicketStatus.CLOSED, TicketStatus.RESOLVED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot request KB suggestions for a closed or resolved ticket"
+        )
+    
     kb_service = KBService(db)
     result = await kb_service.get_ticket_suggestions(ticket)
     
-    # Mark self-service attempted
-    ticket_service.mark_self_service_attempted(ticket, resolved=False)
+    # KB retrieval is side-effect free — self_service_attempted is set
+    # only when the user makes an explicit decision (self-resolve or escalate).
     
     return KBSuggestionResponse(**result)
 
@@ -241,6 +283,20 @@ def self_resolve_ticket(
             detail="Only ticket creator can self-resolve"
         )
     
+    # Terminal status guard
+    if ticket.status in (TicketStatus.CLOSED, TicketStatus.RESOLVED):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ticket is already closed or resolved"
+        )
+    
+    # Idempotency guard: prevent duplicate self-resolve
+    if ticket.self_service_resolved:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ticket has already been self-resolved"
+        )
+    
     ticket_service.mark_self_service_attempted(ticket, resolved=True)
     
     return {"message": "Ticket resolved via self-service", "ticket_id": ticket_id}
@@ -267,15 +323,43 @@ def classify_and_assign_ticket(
             detail="Ticket not found"
         )
     
-    if ticket.is_ml_classified and ticket.assigned_engineer_id:
+    # Ownership guard — USER can only classify their own tickets
+    if current_user.role == UserRole.USER and ticket.created_by != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied"
+        )
+    
+    # Terminal status guard
+    if ticket.status in (TicketStatus.CLOSED, TicketStatus.RESOLVED):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Ticket already classified and assigned"
+            detail="Cannot classify a closed or resolved ticket"
+        )
+    
+    # Strict idempotency — classification must only run once
+    if ticket.is_ml_classified:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Ticket has already been classified"
         )
     
     assignment_service = AssignmentService(db)
-    result = assignment_service.classify_and_assign(ticket)
-    
+
+    try:
+        result = assignment_service.classify_and_assign(ticket)
+
+        # Record self-service attempt AFTER successful classification.
+        # flush_only=True keeps this inside the same atomic transaction.
+        ticket_service.mark_self_service_attempted(ticket, resolved=False, flush_only=True)
+
+        # ── SINGLE COMMIT for the entire classify-and-assign pipeline ──────────
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
     return ClassifyAndAssignResponse(**result)
 
 

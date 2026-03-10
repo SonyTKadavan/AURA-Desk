@@ -63,7 +63,15 @@ class KBService:
         # Step 1: Search KB
         kb_results = self.search_kb(ticket_text, top_k)
         
-        # Step 2: Summarize with LLM
+        # Step 2: Summarize with LLM (skip if no relevant articles found)
+        if not kb_results:
+            return {
+                "kb_articles": [],
+                "summary": None,
+                "llm_success": False,
+                "llm_error": "No relevant KB articles found"
+            }
+        
         llm_response = await self.llm_client.summarize_kb_results(
             user_query=ticket_text,
             kb_results=kb_results
@@ -87,7 +95,15 @@ class KBService:
         # Step 1: Search KB
         kb_results = self.search_kb(ticket_text, top_k)
         
-        # Step 2: Summarize with LLM
+        # Step 2: Summarize with LLM (skip if no relevant articles found)
+        if not kb_results:
+            return {
+                "kb_articles": [],
+                "summary": None,
+                "llm_success": False,
+                "llm_error": "No relevant KB articles found"
+            }
+        
         llm_response = self.llm_client.summarize_kb_results_sync(
             user_query=ticket_text,
             kb_results=kb_results
